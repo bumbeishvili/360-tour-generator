@@ -46,19 +46,34 @@
 		processing = false;
 	}
 
-	function onDrop(event) {
-		event.preventDefault();
-		dragOver = false;
-		if (event.dataTransfer?.files?.length) handleFiles(event.dataTransfer.files);
-	}
+	// Accept a drop anywhere in the window, not just on the box — a small target is easy to miss.
+	// `isFileDrag` keeps the overlay from showing during thumbnail reordering, which is an internal
+	// element drag with no "Files" entry in its dataTransfer types.
+	const isFileDrag = (event) => Array.from(event.dataTransfer?.types || []).includes('Files');
 
-	function onDragOver(event) {
-		event.preventDefault();
+	function onWindowDragOver(event) {
+		if (!isFileDrag(event)) return;
+		event.preventDefault(); // required for the drop to be allowed here
 		dragOver = true;
 	}
 
-	function onDragLeave() {
+	function onWindowDragLeave(event) {
+		// Clear only when the cursor actually leaves the viewport, not when crossing child elements.
+		if (
+			event.clientX <= 0 ||
+			event.clientY <= 0 ||
+			event.clientX >= window.innerWidth ||
+			event.clientY >= window.innerHeight
+		) {
+			dragOver = false;
+		}
+	}
+
+	function onWindowDrop(event) {
+		if (!isFileDrag(event)) return;
+		event.preventDefault();
 		dragOver = false;
+		if (event.dataTransfer?.files?.length) handleFiles(event.dataTransfer.files);
 	}
 
 	function onSelect(event) {
@@ -113,6 +128,17 @@
 	{@html ldJson}
 </svelte:head>
 
+<svelte:window on:dragover={onWindowDragOver} on:dragleave={onWindowDragLeave} on:drop={onWindowDrop} />
+
+{#if dragOver}
+	<div class="drop-overlay" data-testid="drop-overlay">
+		<div class="drop-overlay-inner">
+			<div class="dz-icon">⤓</div>
+			<p class="drop-overlay-title">Drop your panoramas anywhere</p>
+		</div>
+	</div>
+{/if}
+
 <section class="create">
 	<header class="head">
 		<h1>Create a 360° tour</h1>
@@ -124,9 +150,6 @@
 	<div
 		class="dropzone"
 		class:over={dragOver}
-		on:drop={onDrop}
-		on:dragover={onDragOver}
-		on:dragleave={onDragLeave}
 		role="button"
 		tabindex="0"
 		on:click={() => fileInput.click()}
@@ -144,7 +167,7 @@
 		/>
 		<div class="dz-inner">
 			<div class="dz-icon">⤓</div>
-			<p class="dz-title">Drag &amp; drop panoramas here</p>
+			<p class="dz-title">Drag &amp; drop panoramas anywhere</p>
 			<p class="dz-sub">or click to choose files</p>
 		</div>
 	</div>
@@ -241,6 +264,28 @@
 	.dropzone.over {
 		border-color: #2563eb;
 		background: #eff4ff;
+	}
+	/* Full-viewport drop target — appears while a file is dragged over the page, so you can drop
+	   anywhere instead of aiming for the box. pointer-events: none so it never intercepts the drop
+	   (the window handler does), it is purely the visual cue. */
+	.drop-overlay {
+		position: fixed;
+		inset: 0;
+		z-index: 100;
+		display: grid;
+		place-items: center;
+		background: rgba(37, 99, 235, 0.1);
+		border: 3px dashed #2563eb;
+		pointer-events: none;
+	}
+	.drop-overlay-inner {
+		text-align: center;
+		color: #2563eb;
+	}
+	.drop-overlay-title {
+		font-size: 24px;
+		font-weight: 700;
+		margin: 8px 0 0;
 	}
 	.file-input {
 		display: none;

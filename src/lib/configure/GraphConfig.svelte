@@ -6,7 +6,7 @@
 	import SaveShare from './SaveShare.svelte';
 	import DownloadHost from './DownloadHost.svelte';
 	import TourPlayer from '$lib/TourPlayer.svelte';
-	import { scenes as uploadedScenes, loadPersisted, saveEditState, loadEditState } from '$lib/create/uploadStore.js';
+	import { scenes as uploadedScenes, loadPersisted, saveEditState, loadEditState, removeScene } from '$lib/create/uploadStore.js';
 
 	let config = null;
 	let nodes = [];
@@ -119,6 +119,12 @@
 	const edgeConfigured = (e) => {
 		const { ab, ba } = linkObjs(e.a, e.b);
 		return ab && ba && ab.configured && ba.configured;
+	};
+	// "half" = both directions exist but only ONE arrow is configured (single arrow, not a double) —
+	// coloured teal, between the unconfigured purple and the fully-done green.
+	const edgeHalf = (e) => {
+		const { ab, ba } = linkObjs(e.a, e.b);
+		return !!ab && !!ba && !!ab.configured !== !!ba.configured;
 	};
 	const hasLinks = (i) => !!(config && config.scenes[i].links && config.scenes[i].links.length);
 	// a node is "done" (green) when it has links and every edge touching it is configured
@@ -328,26 +334,39 @@
 		nodes = nodes;
 	}
 
-	onMount(async () => {
-		// Build the tour from the panoramas dropped on /create, then re-apply any saved edits.
-		await loadPersisted();
+	// (Re)build the whole graph from the current uploaded scenes and saved edits. Called on
+	// mount and after a room is removed. `preservePositions` keeps surviving rooms where they
+	// are (matched by stable scene id) so removing one doesn't reshuffle the whole layout.
+	function buildFromStore({ preservePositions = false } = {}) {
+		const prevPos = preservePositions
+			? new Map(nodes.map((n, i) => [uploadedIds[i], { x: n.x, y: n.y, fx: n.fx, fy: n.fy }]))
+			: null;
+
 		const list = get(uploadedScenes);
 		uploadedIds = list.map((s) => s.id);
 		config = { start: 0, scenes: list.map((s) => ({ name: s.name, image: s.url, thumb: s.thumbUrl, links: [] })) };
 		applyEdits();
+
 		const r = wrap.getBoundingClientRect();
 		W = r.width; H = r.height;
 		nodes = config.scenes.map((_, i) => ({ id: i }));
 		nodes.forEach((n, i) => {
-			const a = (i / nodes.length) * Math.PI * 2;
-			n.x = W / 2 + Math.cos(a) * Math.min(W, H) * 0.32;
-			n.y = H / 2 + Math.sin(a) * Math.min(W, H) * 0.32;
+			const saved = prevPos && prevPos.get(uploadedIds[i]);
+			if (saved) {
+				n.x = saved.x; n.y = saved.y;
+				if (saved.fx != null) { n.fx = saved.fx; n.fy = saved.fy; }
+			} else {
+				const a = (i / nodes.length) * Math.PI * 2;
+				n.x = W / 2 + Math.cos(a) * Math.min(W, H) * 0.32;
+				n.y = H / 2 + Math.sin(a) * Math.min(W, H) * 0.32;
+			}
 		});
 		slot = { x: 130, y: H / 2 };
 		if (Number.isInteger(config.start) && config.start < nodes.length) {
 			nodes[config.start].fx = slot.x; // dock the saved start in the slot
 			nodes[config.start].fy = slot.y;
 		}
+		sim?.stop();
 		sim = forceSimulation(nodes)
 			.force('link', forceLink([]).id((d) => d.id).distance(205).strength(0.45))
 			.force('charge', forceManyBody().strength(-280))
@@ -357,6 +376,25 @@
 			.alphaDecay(0.05)
 			.on('tick', tick);
 		rebuildEdges();
+	}
+
+	// Remove a room: drop its panorama (and its links) and rebuild the map. The photo is
+	// deleted from the upload store, so this can't be undone without re-uploading it.
+	async function removeRoom(id) {
+		if (!config || !uploadedIds[id]) return;
+		if (!confirm('Remove this room from the tour? Its photo and links are deleted.')) return;
+		editorPair = null; selectedEdge = null; selectedNode = null;
+		hoverNode = null; lastToured = null; linking = null;
+		saveEdits(); // persist current links/start/names (keyed by scene id) before the store changes
+		await removeScene(uploadedIds[id]);
+		buildFromStore({ preservePositions: true });
+		saveEdits(); // re-persist the pruned graph so the removed room is forgotten
+	}
+
+	onMount(async () => {
+		// Build the tour from the panoramas dropped on /create, then re-apply any saved edits.
+		await loadPersisted();
+		buildFromStore();
 		if (import.meta.env.DEV) window.__graph = () => ({ nodes: nodes.length, edges: edges.length, lastToured, editorPair, config });
 	});
 
@@ -378,6 +416,7 @@
 						class="edge"
 						class:sel={selectedEdge && selectedEdge.a === e.a && selectedEdge.b === e.b}
 						class:partial={!edgeComplete(e)}
+						class:half={edgeHalf(e)}
 						class:done={edgeConfigured(e)}
 						class:related={hoverNode != null && (e.a === hoverNode || e.b === hoverNode)}
 						d={edgeArc(nodes[e.a], nodes[e.b])}
@@ -412,6 +451,13 @@
 			>
 				<div class="thumb" style="background-image:url({thumbFor(n.id)}); background-position:{n.id === hoverNode ? hoverPan * 100 : 50}% {n.id === hoverNode ? hoverPanY * 100 : 50}%"></div>
 				{#if config.start === n.id}<span class="star" title="start scene">★</span>{/if}
+				<button
+					class="del"
+					title="Remove this room from the tour"
+					aria-label="Remove room"
+					on:pointerdown|stopPropagation
+					on:click|stopPropagation={() => removeRoom(n.id)}
+				>×</button>
 				<div class="handle" title="drag to another room to link" on:pointerdown={(e) => onHandlePointerDown(e, n)}></div>
 			</div>
 		{/each}
@@ -451,13 +497,14 @@
 <style>
 	.graph { position: fixed; inset: 0; z-index: 50; overflow: hidden; background: #f5f6fb; color: #383874; font: 13px/1.4 system-ui, sans-serif; touch-action: none; cursor: grab; user-select: none; }
 	.edges { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-	.edge { stroke: #9a45d7; stroke-width: 3; opacity: 0.9; cursor: pointer; fill: none; stroke-linecap: round; }
-	.edge:hover { stroke-width: 5; opacity: 1; }
-	.edge.sel { stroke: #9a45d7; stroke-width: 5; opacity: 1; }
-	.edge.partial { stroke: #d4d5e6; stroke-width: 2; opacity: 1; }
-	.edge.done { stroke: #20b15f; stroke-width: 3.5; opacity: 1; }
-	.edge.related { stroke-width: 5.5; opacity: 1; }
-	.edge.temp { stroke: #9a45d7; stroke-dasharray: 5 7; pointer-events: none; opacity: 0.75; }
+	.edge { stroke: #9a45d7; stroke-width: 9; opacity: 0.9; cursor: pointer; fill: none; stroke-linecap: round; }
+	.edge:hover { stroke-width: 15; opacity: 1; }
+	.edge.sel { stroke: #9a45d7; stroke-width: 15; opacity: 1; }
+	.edge.partial { stroke: #d4d5e6; stroke-width: 6; opacity: 1; }
+	.edge.half { stroke: #1899a8; stroke-width: 9; opacity: 1; }
+	.edge.done { stroke: #20b15f; stroke-width: 10.5; opacity: 1; }
+	.edge.related { stroke-width: 16.5; opacity: 1; }
+	.edge.temp { stroke: #9a45d7; stroke-dasharray: 12 16; pointer-events: none; opacity: 0.75; }
 
 	.share-panel { position: absolute; top: 52px; right: 14px; width: 168px; z-index: 40; display: flex; flex-direction: column; gap: 8px; }
 	.nodes { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none; }
@@ -476,6 +523,9 @@
 	.node .star { position: absolute; top: 6px; left: 10px; background: #9a45d7; color: #fff; font-size: 12px; font-weight: 800; border-radius: 50%; width: 26px; height: 26px; display: grid; place-items: center; box-shadow: 0 2px 6px rgba(154, 69, 215, 0.5); }
 	.node .handle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; border-radius: 50%; background: #9a45d7; border: 2px solid #fff; opacity: 0; cursor: crosshair; box-shadow: 0 2px 6px rgba(56, 56, 116, 0.35); }
 	.node.hover .handle { opacity: 1; }
+	.node .del { position: absolute; top: 6px; right: 10px; width: 24px; height: 24px; padding: 0; border-radius: 50%; background: #e5484d; color: #fff; border: 2px solid #fff; font: 700 15px/1 system-ui, sans-serif; cursor: pointer; opacity: 0; display: grid; place-items: center; box-shadow: 0 2px 6px rgba(56, 56, 116, 0.35); transition: opacity 0.12s, transform 0.08s, background 0.12s; }
+	.node.hover .del { opacity: 1; }
+	.node .del:hover { transform: scale(1.12); background: #d93036; }
 
 	.bar { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 12px; padding: 14px 18px; }
 	.bar strong { font-size: 15px; color: #383874; }
