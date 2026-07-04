@@ -28,24 +28,13 @@
 		return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 	}
 
-	function blobToBase64(blob) {
-		return new Promise((resolve, reject) => {
-			const reader = new FileReader();
-			reader.onload = () => {
-				const result = reader.result;
-				resolve(String(result).split(',')[1]); // strip the data: prefix
-			};
-			reader.onerror = () => reject(reader.error);
-			reader.readAsDataURL(blob);
-		});
-	}
-
 	async function uploadImage(tourId, index, scene) {
-		const base64 = await blobToBase64(scene.blob);
-		const response = await fetch('/api/upload', {
+		// Send the raw WebP bytes (not base64 in JSON): base64 inflates the body ~33% and can trip
+		// the serverless request-size limit. The server base64-encodes it for the GitHub API.
+		const response = await fetch(`/api/upload?tourId=${encodeURIComponent(tourId)}&index=${index}`, {
 			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ tourId, index, contentBase64: base64 })
+			headers: { 'Content-Type': 'application/octet-stream' },
+			body: scene.blob
 		});
 		const data = await response.json();
 		if (!response.ok) {

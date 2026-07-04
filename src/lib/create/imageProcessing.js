@@ -16,6 +16,11 @@
 
 export const MAX_EDGE = 8192;
 export const WEBP_QUALITY = 0.9;
+// Publishing sends each panorama to a serverless function, and Vercel caps a function request
+// body at 4.5 MB. We send the raw WebP (no base64 inflation), so the cap is the file size — keep
+// it comfortably under 4.5 MB. If a panorama encodes larger, we re-compress it to fit (see
+// renderWebpUnderLimit) rather than let the upload fail with FUNCTION_PAYLOAD_TOO_LARGE.
+export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024; // ~4.19 MB
 // The graph nodes are small circles (~132px, ~185px when a toured room is enlarged), so a
 // 512-wide preview is plenty there and decodes in a tiny fraction of the time a full panorama
 // would. This thumbnail is ONLY for the node previews — the tour viewer and publish keep the
@@ -83,6 +88,26 @@ async function renderWebp(img, maxEdge, quality) {
 }
 
 /**
+ * Encode a WebP that fits within `maxBytes`. Almost every panorama already fits at full size and
+ * quality; only very detailed ones trigger the fallback — first lower the quality (keeps
+ * resolution), then shrink the dimensions, until it fits. Guaranteed to terminate.
+ */
+async function renderWebpUnderLimit(img, maxEdge, quality, maxBytes) {
+	let result = await renderWebp(img, maxEdge, quality);
+	let q = quality;
+	while (result.blob.size > maxBytes && q > 0.5) {
+		q = Math.max(0.5, Math.round((q - 0.1) * 100) / 100);
+		result = await renderWebp(img, maxEdge, q);
+	}
+	let edge = maxEdge;
+	while (result.blob.size > maxBytes && edge > 2048) {
+		edge = Math.round(edge * 0.85);
+		result = await renderWebp(img, edge, q);
+	}
+	return result;
+}
+
+/**
  * Process a single dropped File into a WebP scene asset (full panorama + preview thumbnail).
  *
  * @param {File} file
@@ -108,7 +133,7 @@ export async function processPanorama(file, options = {}) {
 	const originalWidth = img.naturalWidth;
 	const originalHeight = img.naturalHeight;
 
-	const full = await renderWebp(img, maxEdge, quality);
+	const full = await renderWebpUnderLimit(img, maxEdge, quality, MAX_UPLOAD_BYTES);
 	const thumb = await renderWebp(img, THUMB_EDGE, THUMB_QUALITY);
 
 	// The source object URL is no longer needed once both sizes are drawn.
