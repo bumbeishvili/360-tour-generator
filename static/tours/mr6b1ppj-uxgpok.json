@@ -1,0 +1,59 @@
+{
+  "start": 0,
+  "scenes": [
+    {
+      "name": "DJI_0915_equi",
+      "image": "https://raw.githubusercontent.com/bumbeishvili/360-tour-generator/main/static/uploads/mr6b1ppj-uxgpok/0.webp",
+      "links": [
+        {
+          "yaw": -11.9,
+          "pitch": 25,
+          "rotation": 0,
+          "lookYaw": -6.3,
+          "lookPitch": -5,
+          "to": 1,
+          "configured": true
+        }
+      ]
+    },
+    {
+      "name": "DJI_0916",
+      "image": "https://raw.githubusercontent.com/bumbeishvili/360-tour-generator/main/static/uploads/mr6b1ppj-uxgpok/1.webp",
+      "links": [
+        {
+          "yaw": 12.4,
+          "pitch": -11.1,
+          "rotation": 0,
+          "lookYaw": 47.1,
+          "lookPitch": -5,
+          "to": 2,
+          "configured": true
+        },
+        {
+          "yaw": 173.7,
+          "pitch": -30.2,
+          "rotation": 0,
+          "lookYaw": 168.1,
+          "lookPitch": -5,
+          "to": 0,
+          "configured": true
+        }
+      ]
+    },
+    {
+      "name": "DJI_0919_equi_equi",
+      "image": "https://raw.githubusercontent.com/bumbeishvili/360-tour-generator/main/static/uploads/mr6b1ppj-uxgpok/2.webp",
+      "links": [
+        {
+          "yaw": -132.9,
+          "pitch": -14.4,
+          "rotation": 0,
+          "lookYaw": -167.6,
+          "lookPitch": -5,
+          "to": 1,
+          "configured": true
+        }
+      ]
+    }
+  ]
+}
